@@ -9,7 +9,6 @@ from .image_processor import (assemble_mosaic, cell_mean_colors, colors_to_lab,
                               load_image, preprocess, quantize_colors)
 from .matchers import make_matcher
 from .metrics import compute_metrics
-from .tile_manager import TileManager
 from .utils import cell_shape, normalize_grid_size
 
 
@@ -52,6 +51,7 @@ class MosaicBuilder:
         ValueError: If image_size and grid_size don't fit together.
 
     Example:
+        >>> from mosaic_generator import TileManager
         >>> builder = MosaicBuilder(TileManager("tiles/"), grid_size=(32, 32))
         >>> mosaic = builder.create_mosaic("sample_images/test-image.jpg")
     """
@@ -60,8 +60,10 @@ class MosaicBuilder:
                  image_size=config.DEFAULT_IMAGE_SIZE, quantize=config.QUANTIZE,
                  matcher=config.MATCHER):
         """Check the settings and prepare the matcher (see the class docstring)."""
-        if not isinstance(tile_manager, TileManager):
-            raise TypeError("tile_manager must be a TileManager")
+        # check what the object can do rather than its exact class, so a cached
+        # TileManager still works after Streamlit reloads this module
+        if not (hasattr(tile_manager, "get_tiles") and hasattr(tile_manager, "get_features")):
+            raise TypeError("tile_manager must be a TileManager (needs get_tiles and get_features)")
         if not config.MIN_IMAGE_SIZE <= image_size <= config.MAX_IMAGE_SIZE:
             raise ValueError(f"image_size must be between {config.MIN_IMAGE_SIZE} "
                              f"and {config.MAX_IMAGE_SIZE}, got {image_size}")

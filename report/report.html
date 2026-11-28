@@ -133,7 +133,7 @@ All matchers have the same two methods, <code>fit()</code> and <code>match()</co
 <b>No repeated code:</b> the grid check is only in <code>utils.cell_shape</code>, and the RGB-to-LAB conversion is only in <code>colors_to_lab</code>, which both tiles and cells use.
 <b>Simple interface:</b> <code>TileManager(folder)</code>, <code>MosaicBuilder(tm, grid_size)</code>, <code>create_mosaic(image)</code> and <code>compute_similarity(image, mosaic)</code>.</p>
 <p><b>Error handling:</b> wrong image or grid sizes give a clear message, a missing tile folder raises <code>FileNotFoundError</code>, broken tile files are skipped with a warning, and grayscale, RGBA and float images are converted.
-<b>Docs and tests:</b> every function has a docstring with parameters and return values, and there are 30 unit tests covering each module.</p>
+<b>Docs and tests:</b> every function has a docstring with parameters and return values, and there are 31 unit tests covering each module.</p>
 
 <h2>6. Challenges and lessons learned</h2>
 <ul>

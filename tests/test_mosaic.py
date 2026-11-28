@@ -195,6 +195,11 @@ def test_invalid_parameters(tm, kwargs):
         MosaicBuilder(tm, **kwargs)
 
 
+def test_builder_rejects_wrong_tile_manager():
+    with pytest.raises(TypeError):
+        MosaicBuilder("tiles/")
+
+
 def test_load_missing_image(tm):
     with pytest.raises(FileNotFoundError):
         MosaicBuilder(tm).create_mosaic("nope.jpg")
