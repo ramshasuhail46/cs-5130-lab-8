@@ -1,0 +1,143 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Lab 8 Performance Report</title>
+<style>
+@page { size: Letter; margin: 0.6in 0.65in; }
+body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 9.6pt; line-height: 1.38; color: #1d1d1b; }
+h1 { font-size: 16pt; margin: 0 0 2px; } .sub { color: #52514e; margin: 0 0 8px; font-size: 9pt; }
+h2 { font-size: 11.5pt; margin: 11px 0 4px; border-bottom: 1px solid #ddd; padding-bottom: 2px; }
+h3 { font-size: 10pt; margin: 7px 0 2px; break-after: avoid; } h2 { break-after: avoid; }
+p { margin: 3px 0 5px; } ul, ol { margin: 3px 0 5px; padding-left: 18px; } li { margin: 1px 0; }
+table { border-collapse: collapse; margin: 4px 0 6px; font-size: 8.8pt; }
+th, td { border-bottom: 1px solid #e3e2dd; padding: 2px 8px; text-align: left; }
+th { background: #f4f3ef; } tr.req td { font-weight: 600; }
+td:nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
+code, pre { font-family: Menlo, monospace; font-size: 7.9pt; }
+pre { background: #f6f6f3; padding: 5px 7px; border-radius: 3px; margin: 3px 0 6px; white-space: pre-wrap; }
+.figrow { display: flex; gap: 10px; } .figrow img { width: 49%; }
+img { max-width: 100%; } .cap { font-size: 8pt; color: #52514e; margin-top: -2px; }
+.kpi { display: flex; gap: 12px; margin: 6px 0; } .kpi div { flex: 1; background: #f4f3ef; padding: 5px 8px; border-radius: 4px; }
+.kpi b { font-size: 13pt; display: block; }
+.pb { page-break-before: always; }
+</style></head><body>
+
+<h1>Lab 8: Profiling, Optimizing and Refactoring the Mosaic Generator</h1>
+<p class="sub">CS5130 · Baseline: my own Lab 1 code (unmodified, in <code>baseline/</code>) · Repo: https://github.com/ramshasuhail46/cs-5130-lab-8 · Demo: https://YOUR-APP.streamlit.app</p>
+
+<h2>1. Executive summary</h2>
+<p>I profiled my Lab 1 Streamlit mosaic generator, removed its bottlenecks, and refactored it into the <code>mosaic_generator</code> package.
+Lab 1 already used NumPy reshaping for grid averages and broadcasting for colour distances. The profiler showed that the real costs were elsewhere: a
+10-restart k-means over every pixel, a dead <code>np.unique</code> computation, and reloading 560 tiles on each call.</p>
+<div class="kpi">
+<div><b>101×</b>speedup at 512²/32×32<br>(0.726 s → 7.2 ms)</div>
+<div><b>43× – 194×</b>across the required configurations</div>
+<div><b>87%</b>same tiles as Lab 1 (Lab 1 vs itself: 92%)</div>
+<div><b>0</b>Python loops over cells or pixels</div>
+</div>
+
+<h2>2. Profiling analysis</h2>
+<p>Tools: <code>cProfile</code> (function level, run in a clean subprocess because profiling inside the Jupyter kernel also captured event-loop noise) and
+<code>line_profiler</code> (<code>%lprun</code>). Test suite: 256², 512² and 1024² images × 16, 32 and 64 grids, 3 runs each. cProfile excerpt at 512²/32×32, sorted by internal time:</p>
+<pre>   ncalls  tottime  cumtime  function
+        1    0.601    0.601  {kmeans}                       &lt;- preprocessing.quantization
+        1    0.117    0.117  {method 'sort' of ndarray}     &lt;- np.unique in image_colour_map_display
+      560    0.019    0.019  {imread}                       &lt;- tile_mapping, every call
+        1    0.005    0.029  mosaic_engine.py:51(tile_mapping)
+   total 0.752 s</pre>
+<h3>Top 3 bottlenecks and why</h3>
+<ol>
+<li><b>k-means quantization: 80% of runtime.</b> <code>cv.kmeans(K=32, attempts=10)</code> runs on all 262,144 pixels (1M at 1024²). The cost is
+O(pixels × K × iterations × attempts), so it grows linearly with image area. line_profiler puts 99.6% of <code>quantization()</code> on that single line.</li>
+<li><b>Dead palette computation: 16%.</b> <code>np.unique(img.reshape(-1,3), axis=0)</code> lexicographically sorts every pixel row (O(N log N)) to build a palette-mapped image.
+That image is passed to <code>tile_mapping</code> but never read.</li>
+<li><b>Tile I/O and per-call setup: 4%.</b> Each mosaic re-reads and decodes 560 PNGs (32% of <code>tile_mapping</code> in line_profiler), resizes them and recomputes their features.
+At 64×64, the nested 4,096-iteration paste loop and a 4096×560×3 distance tensor add more per-call cost.</li>
+</ol>
+
+<h2>3. Optimization strategy</h2>
+<table><tr><th></th><th>Cumulative change (512²/32×32)</th><th>Time</th><th>Step</th><th>Total</th></tr><tr><td>S0</td><td>Lab 1 baseline</td><td>776.1 ms</td><td>1.00×</td><td>1.0×</td></tr>
+<tr><td>S1</td><td>+ cache tiles in memory</td><td>752.4 ms</td><td>1.03×</td><td>1.0×</td></tr>
+<tr><td>S2</td><td>+ remove dead np.unique palette</td><td>635.0 ms</td><td>1.18×</td><td>1.2×</td></tr>
+<tr><td>S3</td><td>+ k-d tree + vectorized paste</td><td>635.5 ms</td><td>1.00×</td><td>1.2×</td></tr>
+<tr><td>S4</td><td>+ fast k-means (sample + LUT)</td><td>7.5 ms</td><td>84.53×</td><td>103.2×</td></tr></table>
+<ul>
+<li><b>Fast k-means (subsample + LUT).</b> Thirty-two colour centres are a property of the colour distribution, which a strided sample of 8,192 pixels estimates almost
+as well as all 262k. The fit is now 32× smaller with 1 restart instead of 10. Pixel assignment uses a 32³ lookup table: for each 5-bit-per-channel RGB bin it stores the nearest centre,
+computed with one <code>(32768×3)·(3×32)</code> matmul. Every pixel is then mapped with a single integer gather instead of an N×K distance matrix.
+Time: 636 ms → 6.0 ms.</li>
+<li><b>Dead-code removal.</b> Deleting the unused palette step saved the 118 ms sort outright.</li>
+<li><b>Caching (<code>TileManager</code>).</b> Tiles are read once at start-up. Resized tile stacks, centre-crop LAB features and a <code>cKDTree</code> are memoised per cell size, so a repeated request does no tile work.
+In the app, <code>st.cache_resource</code> shares one <code>TileManager</code> across all users.</li>
+<li><b>Vectorized grid, matching and assembly.</b> Cell means: <code>cv.resize(img_f64, (cols, rows), INTER_AREA)</code> computes exact non-overlapping block means in one C++ pass, about 6× faster than <code>reshape(...).mean(axis=(1,3))</code> (equality is unit-tested).
+Matching: a k-d tree query costs O(cells·log tiles) instead of a cells×tiles×3 tensor. Assembly: <code>tiles[idx].transpose(0,2,1,3,4).reshape(H,W,3)</code> replaces the double loop.
+These changes matter little at 512²/32 (Lab 1 was already partly vectorized) but remove all grid²-scaling Python work.</li>
+<li><b>Resizing.</b> The image is centre-cropped (a view) and resized once. Resizing is skipped when the size already matches.</li>
+</ul>
+<div style="display:flex;gap:10px"><pre style="flex:1"># before (Lab 1): 4,096 Python iterations at 64x64
+for i in range(GRID_SIZE):
+    for j in range(GRID_SIZE):
+        tile = tile_images[best[i, j]]
+        canvas[i*T:(i+1)*T, j*T:(j+1)*T] = tile</pre><pre style="flex:1"># after (Lab 8): one gather + reshape
+# tiles[indices]: (r, c, h, w, 3)
+mosaic = (tiles[indices]
+          .transpose(0, 2, 1, 3, 4)
+          .reshape(r * h, c * w, 3))</pre></div>
+
+<h2>4. Performance results</h2>
+<div style="display:flex;gap:14px;align-items:flex-start">
+<div><table><tr><th>Image size</th><th>Grid size</th><th>Baseline (s)</th><th>Lab 8 (s)</th><th>Speedup</th></tr><tr class="req"><td>256×256</td><td>16×16</td><td>0.227</td><td>0.0053</td><td>43×</td></tr>
+<tr class="req"><td>512×512</td><td>32×32</td><td>0.726</td><td>0.0072</td><td>101×</td></tr>
+<tr class="req"><td>1024×1024</td><td>64×64</td><td>2.932</td><td>0.0151</td><td>194×</td></tr></table>
+<p class="cap">Mean of 3 baseline runs / 10 optimized runs after one warm-up. All 9 configurations are in Appendix A.<br>macOS-27.0.1-arm64-arm-64bit-Mach-O, Python 3.13.7.</p></div>
+<div style="flex:1"><p><b>Target met:</b> 101× at 512²/32×32 (target ≥ 20×, stretch 50–100×). The speedup grows with image size because the baseline is O(pixels·K·attempts).
+The optimized k-means fit uses a fixed sample size, so only the cheap O(pixels) LUT gather grows.</p></div></div>
+<div class="figrow"><img src="../figures/execution_time.png"><img src="../figures/speedup.png"></div>
+<img src="../figures/scaling.png" style="width:80%;display:block;margin:2px auto">
+<p class="cap">Scaling: the baseline grows ~3.3–3.9× per 4× pixels and grid size barely matters. Lab 8 stays almost flat up to 512², then grows gently.</p>
+
+<h3>Correctness check</h3>
+<p>Lab 1 uses random k-means++ seeding, so it does not even agree with itself. Each cell reports % of cells with the same tile / pixel MSE between the mosaics:</p>
+<table><tr><th>Config</th><th>Lab 1 vs Lab 1 (seeds)</th><th>Lab 8 vs Lab 1</th><th>Both without k-means</th></tr><tr><td>256²/16×16</td><td>92.6% / 110</td><td><b>90.2% / 83</b></td><td>100.0% / 0.0</td></tr>
+<tr><td>512²/32×32</td><td>91.7% / 46</td><td><b>87.0% / 69</b></td><td>99.9% / 0.5</td></tr>
+<tr><td>1024²/64×64</td><td>88.5% / 55</td><td><b>85.1% / 107</b></td><td>99.5% / 3.3</td></tr></table>
+<p>With quantization disabled on both sides, Lab 8's cell means and LAB values are <b>bit-identical</b> to Lab 1. The remaining 0–0.5% of differing cells are exact distance ties
+between two tiles (Lab 1 breaks ties in <code>os.listdir</code> order). The full-pipeline agreement of 87% is within a few points of Lab 1's own
+run-to-run agreement (92%). The differences are near-ties among 560 densely spaced solid-colour tiles and are visually indistinguishable (Appendix B).</p>
+
+<h2>5. Code quality improvements</h2>
+<p>The four flat Lab 1 scripts became a package with one responsibility per module: <code>image_processor</code> (I/O, RGB conversion, crop/resize, quantization, grid),
+<code>tile_manager</code> (tile library and caches), <code>mosaic_builder</code> (pipeline), <code>metrics</code> (MSE/PSNR/SSIM via scikit-image, agreement), <code>config</code> (every constant) and <code>utils</code>.
+<code>app.py</code> only handles UI.</p>
+<ul>
+<li><b>Design patterns:</b> <i>Facade</i> (<code>MosaicBuilder.create_mosaic</code> hides five stages), <i>dependency injection</i> (the builder receives a <code>TileManager</code>, so one cache serves many builders and tests can inject a temp folder),
+<i>memoisation/cache</i> (per-cell-size dicts), <i>Strategy</i> (<code>matcher="kdtree" | "brute"</code>), and a <i>result object</i> (<code>MosaicResult</code> dataclass with indices and timings).</li>
+<li><b>Error handling:</b> grid/image-size validation with actionable messages, a missing tile folder raises <code>FileNotFoundError</code>, unreadable tiles are skipped and logged, an empty folder raises <code>ValueError</code>, and grayscale/RGBA/float inputs are normalised.</li>
+<li><b>Docs and tests:</b> Google-style docstrings with types on every function, plus 24 pytest tests. These include equivalence tests (k-d tree vs brute force, resize-mean vs reshape-mean, Lab 8 vs Lab 1 without k-means).</li>
+<li><b>Benefits:</b> each stage can be profiled, tested and swapped on its own. The app gained per-stage timings, a live Lab 1 comparison and new controls with no algorithm code in the UI.</li>
+</ul>
+
+<h2>6. Challenges and lessons learned</h2>
+<ul>
+<li><b>"Already vectorized" code can still be 100× too slow.</b> Removing the remaining loops (S3) gave no measurable gain at 512²/32×32 because they were not the hot path. Only the profiler pointed at k-means and a dead <code>np.unique</code>.</li>
+<li><b>Correctness against a non-deterministic baseline.</b> Comparing to a single Lab 1 run would be misleading. I measured Lab 1's own noise floor and isolated the exact stages by disabling quantization.</li>
+<li><b>Chasing the last 0.5%.</b> Even with k-means disabled, ~0.5% of cells differed from Lab 1. Comparing intermediate arrays showed the cell means and LAB values were identical (max difference 0.0). The differing cells were exact distance ties between two tiles, resolved in a different file order. I also compute block means in float64 so that truncation to uint8 matches Lab 1's <code>np.mean</code>.</li>
+<li><b>Trade-offs:</b> the faster k-means is an approximation (sampled fit, 5-bit LUT bins), accepted because its effect is smaller than Lab 1's own seed variance. It can be turned off (<code>quantize=False</code>), which is faster still.
+The cache uses memory per cell size (≈ tiles × cell area × 3 bytes, e.g. 0.4 MB at 16×16).</li>
+<li><b>Measurement hygiene:</b> warm-up runs, repeated runs with std, <code>perf_counter</code>, and cProfile in a clean process (in-kernel profiling counted Jupyter's event loop).</li>
+</ul>
+
+<div class="pb"></div>
+<h2>Appendix A: All 9 configurations</h2>
+<table><tr><th>Image size</th><th>Grid size</th><th>Baseline (s)</th><th>Lab 8 (s)</th><th>Speedup</th></tr><tr class="req"><td>256×256</td><td>16×16</td><td>0.227</td><td>0.0053</td><td>43×</td></tr>
+<tr><td>256×256</td><td>32×32</td><td>0.232</td><td>0.0054</td><td>43×</td></tr>
+<tr><td>256×256</td><td>64×64</td><td>0.254</td><td>0.0065</td><td>39×</td></tr>
+<tr><td>512×512</td><td>16×16</td><td>0.721</td><td>0.0072</td><td>101×</td></tr>
+<tr class="req"><td>512×512</td><td>32×32</td><td>0.726</td><td>0.0072</td><td>101×</td></tr>
+<tr><td>512×512</td><td>64×64</td><td>0.760</td><td>0.0080</td><td>95×</td></tr>
+<tr><td>1024×1024</td><td>16×16</td><td>2.792</td><td>0.0156</td><td>178×</td></tr>
+<tr><td>1024×1024</td><td>32×32</td><td>2.887</td><td>0.0156</td><td>185×</td></tr>
+<tr class="req"><td>1024×1024</td><td>64×64</td><td>2.932</td><td>0.0151</td><td>194×</td></tr></table>
+<img src="../figures/stages.png" style="width:85%">
+<p class="cap">Per-stage time of the final pipeline at 512²/32×32: preprocess 0.01 ms, quantize 5.97 ms, match 0.73 ms, assemble 0.10 ms.</p>
+<h2>Appendix B: Visual comparison (512², 32×32)</h2>
+<img src="../figures/visual_comparison.png">
+<p class="cap">Differences concentrate where neighbouring tiles have almost the same colour. Full profiler outputs (cProfile and line_profiler for the baseline and the optimized code) are in <code>profiling_analysis.ipynb</code>.</p>
+</body></html>

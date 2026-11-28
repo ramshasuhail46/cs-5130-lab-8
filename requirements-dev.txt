@@ -1,0 +1,6 @@
+-r requirements.txt
+line_profiler==5.1.0
+matplotlib==3.11.2
+pytest==9.2.0
+jupyter
+ipykernel==7.4.0

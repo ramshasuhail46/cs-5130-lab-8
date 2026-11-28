@@ -1,0 +1,160 @@
+{
+  "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+  "processor": "arm",
+  "python": "3.13.7",
+  "timings": [
+    {
+      "size": 256,
+      "grid": 16,
+      "baseline": 0.22695016633466972,
+      "baseline_std": 0.0034858009443239626,
+      "optimized": 0.005257408501347527,
+      "optimized_std": 0.0003861549132100661,
+      "speedup": 43.16768732665535
+    },
+    {
+      "size": 256,
+      "grid": 32,
+      "baseline": 0.23189662499983874,
+      "baseline_std": 0.0008442646741441555,
+      "optimized": 0.005440837199421367,
+      "optimized_std": 0.000406683263514935,
+      "speedup": 42.62149674768819
+    },
+    {
+      "size": 256,
+      "grid": 64,
+      "baseline": 0.25410141666725394,
+      "baseline_std": 0.0007080055910716574,
+      "optimized": 0.006457683199550956,
+      "optimized_std": 0.0003922901263557652,
+      "speedup": 39.348696554969315
+    },
+    {
+      "size": 512,
+      "grid": 16,
+      "baseline": 0.7207720276649828,
+      "baseline_std": 0.0073468217350666125,
+      "optimized": 0.007162391400197521,
+      "optimized_std": 0.00045921162857214307,
+      "speedup": 100.63287349042469
+    },
+    {
+      "size": 512,
+      "grid": 32,
+      "baseline": 0.7263526110000385,
+      "baseline_std": 0.00667199352342098,
+      "optimized": 0.007206804199449834,
+      "optimized_std": 0.00033883047212599426,
+      "speedup": 100.78706051920878
+    },
+    {
+      "size": 512,
+      "grid": 64,
+      "baseline": 0.7604012500002378,
+      "baseline_std": 0.009500887148466445,
+      "optimized": 0.008017008200113196,
+      "optimized_std": 0.00043062227119678185,
+      "speedup": 94.84850595381721
+    },
+    {
+      "size": 1024,
+      "grid": 16,
+      "baseline": 2.791618999998415,
+      "baseline_std": 0.022030971818999052,
+      "optimized": 0.015642116398885263,
+      "optimized_std": 0.0006832698103514896,
+      "speedup": 178.46811318942494
+    },
+    {
+      "size": 1024,
+      "grid": 32,
+      "baseline": 2.886936541664909,
+      "baseline_std": 0.02642650850395306,
+      "optimized": 0.01562886250067095,
+      "optimized_std": 0.0005283604176547847,
+      "speedup": 184.71827630072067
+    },
+    {
+      "size": 1024,
+      "grid": 64,
+      "baseline": 2.932444194332978,
+      "baseline_std": 0.016508244031912003,
+      "optimized": 0.015098937700531678,
+      "optimized_std": 0.000723482614949784,
+      "speedup": 194.21526550372602
+    }
+  ],
+  "stages": [
+    {
+      "name": "S0 Lab 1 baseline",
+      "seconds": 0.7761150167993037
+    },
+    {
+      "name": "S1 + cache tiles in memory",
+      "seconds": 0.7523683668005106
+    },
+    {
+      "name": "S2 + remove dead np.unique palette",
+      "seconds": 0.6350267166002596
+    },
+    {
+      "name": "S3 + k-d tree + vectorized paste",
+      "seconds": 0.6355037581997749
+    },
+    {
+      "name": "S4 + fast k-means (sample + LUT) = final",
+      "seconds": 0.007518439550221956
+    }
+  ],
+  "correctness": [
+    {
+      "size": 256,
+      "grid": 16,
+      "base_vs_base_agree": 92.578125,
+      "base_vs_base_mse": 110.08723958333334,
+      "opt_vs_base_agree": 90.234375,
+      "opt_vs_base_mse": 83.36848958333333,
+      "exact_agree": 100.0,
+      "exact_mse": 0.0
+    },
+    {
+      "size": 512,
+      "grid": 32,
+      "base_vs_base_agree": 91.69921875,
+      "base_vs_base_mse": 46.203450520833336,
+      "opt_vs_base_agree": 87.04427083333333,
+      "opt_vs_base_mse": 69.42979600694444,
+      "exact_agree": 99.90234375,
+      "exact_mse": 0.5211588541666666
+    },
+    {
+      "size": 1024,
+      "grid": 64,
+      "base_vs_base_agree": 88.53759765625,
+      "base_vs_base_mse": 54.65889485677083,
+      "opt_vs_base_agree": 85.09928385416667,
+      "opt_vs_base_mse": 106.88840060763887,
+      "exact_agree": 99.51171875,
+      "exact_mse": 3.33935546875
+    }
+  ],
+  "baseline_profile_shares": {
+    "quantization": 0.8018057957039716,
+    "image_colour_map_display": 0.15638027939034607,
+    "tile_mapping": 0.03864235147330753,
+    "image_grid": 0.0030938564496498402,
+    "resize": 2.6976274605777015e-05,
+    "crop": 2.492633298138769e-05,
+    "kmeans (C call)": 0.7989693465156473,
+    "np.unique (sort)": 0.15580880166285946,
+    "cv.imread x560": 0.024694674954383017
+  },
+  "baseline_profile_total": 0.7522165420000001,
+  "optimized_stage_timings": {
+    "preprocess": 1.0374998964834958e-05,
+    "quantize": 0.005974791001790436,
+    "match": 0.0007305830004042946,
+    "assemble": 9.783299901755527e-05
+  }
+}
