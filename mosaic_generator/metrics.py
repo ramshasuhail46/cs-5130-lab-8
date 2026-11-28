@@ -1,106 +1,104 @@
-"""Image similarity metrics."""
-from __future__ import annotations
-
-from typing import Dict
-
+"""Functions for comparing images."""
 import numpy as np
 from skimage.metrics import peak_signal_noise_ratio, structural_similarity
 
+from .utils import cell_shape
 
-def _check_pair(a: np.ndarray, b: np.ndarray) -> None:
-    """Raise ``ValueError`` if two images cannot be compared."""
+
+def _check_same_shape(a, b):
+    """Raise ValueError if a and b have different shapes."""
     if a.shape != b.shape:
-        raise ValueError(f"Images must have the same shape, got {a.shape} and {b.shape}")
+        raise ValueError(f"images must have the same shape, got {a.shape} and {b.shape}")
 
 
-def mse(a: np.ndarray, b: np.ndarray) -> float:
-    """Mean squared error between two images (lower is better, 0 = identical).
+def mse(a, b):
+    """Mean squared error between two images (0 means identical).
 
     Args:
         a (np.ndarray): First image.
-        b (np.ndarray): Second image, same shape as ``a``.
+        b (np.ndarray): Second image, same shape.
 
     Returns:
-        float: Mean of the squared per-pixel, per-channel differences.
+        float: The MSE.
     """
-    _check_pair(a, b)
-    diff = a.astype(np.float64) - b.astype(np.float64)
-    return float(np.mean(diff * diff))
+    _check_same_shape(a, b)
+    return float(np.mean((a.astype(np.float64) - b.astype(np.float64)) ** 2))
 
 
-def psnr(a: np.ndarray, b: np.ndarray) -> float:
+def psnr(a, b):
     """Peak signal-to-noise ratio in dB (higher is better).
 
     Args:
-        a (np.ndarray): Reference uint8 image.
-        b (np.ndarray): Test uint8 image.
+        a (np.ndarray): Reference image (uint8).
+        b (np.ndarray): Other image (uint8).
 
     Returns:
-        float: PSNR in dB (``inf`` for identical images).
+        float: PSNR, or inf if the images are identical.
     """
-    _check_pair(a, b)
+    _check_same_shape(a, b)
     if np.array_equal(a, b):
         return float("inf")
     return float(peak_signal_noise_ratio(a, b, data_range=255))
 
 
-def ssim(a: np.ndarray, b: np.ndarray) -> float:
-    """Structural similarity index (scikit-image), averaged over RGB channels.
+def ssim(a, b):
+    """Structural similarity from scikit-image (1 means identical).
 
     Args:
-        a (np.ndarray): Reference ``(H, W, 3)`` uint8 image.
-        b (np.ndarray): Test image, same shape.
+        a (np.ndarray): Reference image (H, W, 3).
+        b (np.ndarray): Other image, same shape.
 
     Returns:
-        float: SSIM in ``[-1, 1]`` (1 = identical).
+        float: SSIM between -1 and 1.
     """
-    _check_pair(a, b)
+    _check_same_shape(a, b)
     channel_axis = -1 if a.ndim == 3 else None
     return float(structural_similarity(a, b, data_range=255, channel_axis=channel_axis))
 
 
-def compute_metrics(reference: np.ndarray, test: np.ndarray) -> Dict[str, float]:
-    """Compute MSE, PSNR and SSIM in one call.
+def compute_metrics(original, mosaic):
+    """Return MSE, PSNR and SSIM in a dict.
 
     Args:
-        reference (np.ndarray): Reference image.
-        test (np.ndarray): Image to evaluate.
+        original (np.ndarray): Reference image.
+        mosaic (np.ndarray): Image to compare.
 
     Returns:
-        dict[str, float]: ``{"mse", "psnr", "ssim"}``.
+        dict: {"mse": ..., "psnr": ..., "ssim": ...}
     """
-    return {"mse": mse(reference, test), "psnr": psnr(reference, test), "ssim": ssim(reference, test)}
+    return {"mse": mse(original, mosaic), "psnr": psnr(original, mosaic), "ssim": ssim(original, mosaic)}
 
 
-def tile_agreement(indices_a: np.ndarray, indices_b: np.ndarray) -> float:
-    """Percentage of cells assigned the same tile in two mosaics.
+def tile_agreement(indices_a, indices_b):
+    """Percentage of cells that use the same tile in two mosaics.
 
     Args:
-        indices_a (np.ndarray): ``(rows, cols)`` tile indices.
-        indices_b (np.ndarray): ``(rows, cols)`` tile indices.
+        indices_a (np.ndarray): Tile indices (rows, cols).
+        indices_b (np.ndarray): Tile indices (rows, cols).
 
     Returns:
-        float: Agreement in percent (0–100).
+        float: Percentage from 0 to 100.
     """
-    _check_pair(indices_a, indices_b)
-    return float(np.mean(indices_a == indices_b) * 100.0)
+    _check_same_shape(indices_a, indices_b)
+    return float(np.mean(indices_a == indices_b) * 100)
 
 
-def cell_agreement(mosaic_a: np.ndarray, mosaic_b: np.ndarray, grid_size) -> float:
-    """Percentage of grid cells whose pixels are identical in two mosaics.
+def cell_agreement(mosaic_a, mosaic_b, grid_size):
+    """Percentage of cells that are pixel-identical in two mosaics.
 
-    Useful when tile indices are not available (e.g. for the Lab 1 output).
+    Useful for the Lab 1 output, where we don't have the tile indices.
 
     Args:
-        mosaic_a (np.ndarray): ``(H, W, 3)`` mosaic.
-        mosaic_b (np.ndarray): ``(H, W, 3)`` mosaic.
-        grid_size (tuple[int, int]): ``(rows, cols)``.
+        mosaic_a (np.ndarray): First mosaic (H, W, 3).
+        mosaic_b (np.ndarray): Second mosaic (H, W, 3).
+        grid_size (tuple): (rows, cols)
 
     Returns:
-        float: Agreement in percent (0–100).
+        float: Percentage from 0 to 100.
     """
-    _check_pair(mosaic_a, mosaic_b)
+    _check_same_shape(mosaic_a, mosaic_b)
     rows, cols = grid_size
-    h, w = mosaic_a.shape[:2]
-    eq = (mosaic_a == mosaic_b).all(axis=-1).reshape(rows, h // rows, cols, w // cols)
-    return float(eq.all(axis=(1, 3)).mean() * 100.0)
+    ch, cw = cell_shape(mosaic_a.shape, grid_size)
+    same_pixel = (mosaic_a == mosaic_b).all(axis=2)
+    same_cell = same_pixel.reshape(rows, ch, cols, cw).all(axis=(1, 3))
+    return float(same_cell.mean() * 100)

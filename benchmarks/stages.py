@@ -1,16 +1,11 @@
-"""Cumulative optimization stages, used to measure the speedup of each change.
+"""The optimizations added one at a time, so I can time each one.
 
-Each stage keeps everything from the previous one and adds one optimization:
-
-S0  Lab 1 baseline (unmodified code via ``baseline/runner.py``)
-S1  + tiles loaded/resized once and cached (no disk I/O per mosaic)
-S2  + removed dead ``np.unique`` palette computation (result was never used)
-S3  + k-d tree matching and vectorized tile pasting (no nested Python loop)
-S4  + fast k-means (subsample + lookup table) and cv.resize block means
-    == the final ``mosaic_generator`` package
+stage0: Lab 1 code
+stage1: + tiles loaded once and kept in memory
+stage2: + removed the unused np.unique palette step
+stage3: + k-d tree matching and no nested paste loop
+(stage 4 is the final mosaic_generator package with the faster k-means)
 """
-from __future__ import annotations
-
 import contextlib
 import io
 import os
@@ -20,77 +15,72 @@ import cv2 as cv
 import numpy as np
 from scipy.spatial import cKDTree
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "baseline"))
-import preprocessing as lab1_pre  # noqa: E402
-import mosaic_engine as lab1_engine  # noqa: E402
-import runner  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "baseline"))
+import mosaic_engine
+import preprocessing
+import runner
 
-_TILE_CACHE: dict = {}
+tile_cache = {}
 
 
-def _cached_tiles(tile_px: int):
-    """Load + resize tiles once per tile size and pre-compute LAB features (S1)."""
-    if tile_px not in _TILE_CACHE:
-        files = sorted(f for f in os.listdir(runner.TILE_DIR) if f.lower().endswith((".png", ".jpg", ".jpeg")))
-        tiles = np.array([
-            cv.resize(cv.imread(os.path.join(runner.TILE_DIR, f)), (tile_px, tile_px), interpolation=cv.INTER_AREA)
-            for f in files
-        ])
-        h = w = tile_px
-        avg = tiles[:, h // 4: 3 * h // 4, w // 4: 3 * w // 4, :].mean(axis=(1, 2)).astype(np.uint8)
+def load_tiles_once(tile_px):
+    """Load and resize the tiles the first time, then reuse them."""
+    if tile_px not in tile_cache:
+        names = sorted(os.listdir(runner.TILE_DIR))
+        tiles = np.array([cv.resize(cv.imread(os.path.join(runner.TILE_DIR, n)), (tile_px, tile_px),
+                                    interpolation=cv.INTER_AREA) for n in names if n.endswith(".png")])
+        q = tile_px // 4
+        avg = tiles[:, q:3 * q, q:3 * q].mean(axis=(1, 2)).astype(np.uint8)
         lab = cv.cvtColor(avg.reshape(1, -1, 3), cv.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
-        _TILE_CACHE[tile_px] = (tiles, lab, cKDTree(lab))
-    return _TILE_CACHE[tile_px]
+        tile_cache[tile_px] = (tiles, lab, cKDTree(lab))
+    return tile_cache[tile_px]
+
+
+def lab1_match_and_paste(cell_avg, tiles, lab, grid, tile_px):
+    """Lab 1's matching (all distances) and pasting (nested loop)."""
+    cell_lab = cv.cvtColor(np.clip(cell_avg, 0, 255).astype(np.uint8), cv.COLOR_BGR2LAB).astype(np.float32)
+    dist = ((cell_lab[:, :, None, :] - lab[None, None, :, :]) ** 2).sum(axis=-1)
+    best = dist.argmin(axis=-1)
+    canvas = np.zeros((grid * tile_px, grid * tile_px, 3), np.uint8)
+    for i in range(grid):
+        for j in range(grid):
+            canvas[i * tile_px:(i + 1) * tile_px, j * tile_px:(j + 1) * tile_px] = tiles[best[i, j]]
+    return canvas
 
 
 def stage0(bgr, size, grid):
-    """Lab 1 baseline."""
+    """Original Lab 1 code."""
     with contextlib.redirect_stdout(io.StringIO()):
         return runner.baseline_mosaic(bgr, size, grid)
 
 
-def _match_brute(cell_avg, lab):
-    cell_lab = cv.cvtColor(np.clip(cell_avg, 0, 255).astype(np.uint8), cv.COLOR_BGR2LAB).astype(np.float32)
-    d = cell_lab[:, :, None, :] - lab[None, None, :, :]
-    return np.argmin(np.sum(d ** 2, axis=-1), axis=-1)
-
-
-def _paste_loop(tiles, idx, grid, tile_px, shape):
-    canvas = np.zeros(shape, np.uint8)
-    for i in range(grid):
-        for j in range(grid):
-            canvas[i * tile_px:(i + 1) * tile_px, j * tile_px:(j + 1) * tile_px] = tiles[idx[i, j]]
-    return canvas
-
-
 def stage1(bgr, size, grid):
-    """S0 + cached tiles (still computes the unused palette)."""
+    """Lab 1 with the tiles kept in memory."""
     runner.configure(size, grid)
-    pre = lab1_pre.preprocess(bgr)
-    cell_avg = lab1_engine.image_grid(pre)
+    img = preprocessing.preprocess(bgr)
+    cell_avg = mosaic_engine.image_grid(img)
     with contextlib.redirect_stdout(io.StringIO()):
-        lab1_engine.image_colour_map_display(pre, cell_avg)   # dead code, kept in S1
-    tiles, lab, _ = _cached_tiles(size // grid)
-    return _paste_loop(tiles, _match_brute(cell_avg, lab), grid, size // grid, pre.shape)
+        mosaic_engine.image_colour_map_display(img, cell_avg)  # still doing the unused step
+    tiles, lab, _ = load_tiles_once(size // grid)
+    return lab1_match_and_paste(cell_avg, tiles, lab, grid, size // grid)
 
 
 def stage2(bgr, size, grid):
-    """S1 - dead palette computation."""
+    """Stage 1 without the unused palette step."""
     runner.configure(size, grid)
-    pre = lab1_pre.preprocess(bgr)
-    cell_avg = lab1_engine.image_grid(pre)
-    tiles, lab, _ = _cached_tiles(size // grid)
-    return _paste_loop(tiles, _match_brute(cell_avg, lab), grid, size // grid, pre.shape)
+    img = preprocessing.preprocess(bgr)
+    cell_avg = mosaic_engine.image_grid(img)
+    tiles, lab, _ = load_tiles_once(size // grid)
+    return lab1_match_and_paste(cell_avg, tiles, lab, grid, size // grid)
 
 
 def stage3(bgr, size, grid):
-    """S2 + k-d tree + vectorized paste (k-means still the Lab 1 version)."""
+    """Stage 2 with a k-d tree and array indexing instead of the loop."""
     runner.configure(size, grid)
-    pre = lab1_pre.preprocess(bgr)
-    cell_avg = lab1_engine.image_grid(pre)
-    tiles, _, tree = _cached_tiles(size // grid)
+    img = preprocessing.preprocess(bgr)
+    cell_avg = mosaic_engine.image_grid(img)
+    tiles, _, tree = load_tiles_once(size // grid)
     cell_lab = cv.cvtColor(np.clip(cell_avg, 0, 255).astype(np.uint8), cv.COLOR_BGR2LAB).astype(np.float32)
-    idx = tree.query(cell_lab.reshape(-1, 3))[1].reshape(grid, grid)
-    t = size // grid
-    return tiles[idx].transpose(0, 2, 1, 3, 4).reshape(size, size, 3)
+    _, best = tree.query(cell_lab.reshape(-1, 3))
+    best = best.reshape(grid, grid)
+    return tiles[best].transpose(0, 2, 1, 3, 4).reshape(size, size, 3)

@@ -1,133 +1,134 @@
-# Photo Mosaic Generator: Lab 8 (Profiling, Optimization and Refactoring)
+# Photo Mosaic Generator - Lab 8
 
-This is a profiled, vectorized and modular version of my [Lab 1 mosaic generator](https://github.com/ramshasuhail46/lab-1-cs5130).
-It is **101× faster** than Lab 1 at 512×512 with a 32×32 grid (0.726 s → 7.2 ms).
+This is my Lab 1 mosaic generator ([lab-1-cs5130](https://github.com/ramshasuhail46/lab-1-cs5130)) after profiling, optimizing and splitting it into a package.
+At 512x512 with a 32x32 grid it went from **0.726 s to 7.4 ms (98x faster)**.
 
 **Live demo:** https://cs-5130-lab-8-si7vaxzeuyhswunxefe5xn.streamlit.app
 
-**Baseline:** my own Lab 1 code, kept unmodified in [`baseline/`](baseline/). `baseline/runner.py` only patches its module-level size constants so it can run at every benchmark size.
+**Baseline:** my own Lab 1 code, copied unchanged into `baseline/`. `baseline/runner.py` only changes Lab 1's size settings so it can run at different sizes.
 
 ## Installation
 
 ```bash
 git clone https://github.com/ramshasuhail46/cs-5130-lab-8.git
 cd cs-5130-lab-8
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt          # app + package
-pip install -r requirements-dev.txt      # + notebook, line_profiler, pytest
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt        # to run the app
+pip install -r requirements-dev.txt    # also needed for the notebook and tests
 ```
 
 ## Usage
 
-### Web app (Streamlit)
+Web app:
 
 ```bash
 streamlit run app.py
 ```
 
-Upload an image or pick one of the examples. You can set the output size, grid size, k-means quantization and matcher (k-d tree or brute force). The app shows processing time, a per-stage timing breakdown and MSE/SSIM/PSNR. An optional checkbox runs the original Lab 1 code next to it for a live side-by-side speed comparison. Tiles load **once per server** via `st.cache_resource`, not on every request.
+Upload an image or choose an example, pick the output size and grid size, and click **Generate mosaic**. The app shows the processing time, the time for each step, and MSE / SSIM / PSNR. The checkbox "Also run the Lab 1 version" runs my old code too, so you can see the speed difference.
 
-I kept **Streamlit** (Lab 1 was also deployed with Streamlit) so the deployment workflow carries over unchanged.
+I kept Streamlit because Lab 1 also used Streamlit.
 
-### Python API
+In Python:
 
 ```python
 from mosaic_generator import MosaicBuilder, TileManager
 
-tile_manager = TileManager(tile_directory="tiles/")          # loads tiles once
-builder = MosaicBuilder(tile_manager, grid_size=(32, 32), image_size=512)
+tile_manager = TileManager(tile_directory="tiles/")
+builder = MosaicBuilder(tile_manager, grid_size=(32, 32))
 
-mosaic = builder.create_mosaic("sample_images/test-image.jpg")   # (512, 512, 3) uint8 RGB
+mosaic = builder.create_mosaic("sample_images/test-image.jpg")
 similarity = builder.compute_similarity("sample_images/test-image.jpg", mosaic)
-# {'mse': ..., 'psnr': ..., 'ssim': ...}
-
-result = builder.build("sample_images/test-image.jpg")          # mosaic + tile indices + per-stage timings
-print(result.timings, result.total_time)
+print(similarity)   # {'mse': ..., 'psnr': ..., 'ssim': ...}
 ```
 
-### Reproduce the benchmarks
+Tests:
 
 ```bash
-python benchmarks/make_notebook.py      # (re)generates profiling_analysis.ipynb
-jupyter nbconvert --to notebook --execute --inplace profiling_analysis.ipynb
-python benchmarks/build_docs.py         # README tables + report from benchmarks/results.json
-pytest -q                               # 24 unit tests
+pytest
 ```
 
-## Performance benchmarks (Lab 1 baseline vs Lab 8)
+## Performance
 
-Means of 3 runs for the baseline and 10 for Lab 8, each after one warm-up run. Machine: macOS-27.0.1-arm64-arm-64bit-Mach-O, Python 3.13.7.
+Lab 1 times are the mean of 3 runs and Lab 8 the mean of 10 runs, each after one warm-up run (MacBook, Apple Silicon, Python 3.13).
 
-| Image size | Grid size | Baseline time (s) | Lab 8 time (s) | Speedup |
+| Image size | Grid size | Lab 1 (s) | Lab 8 (s) | Speedup |
 |---|---|---|---|---|
-| 256×256 | 16×16 | 0.227 | 0.0053 | **43×** |
-| 256×256 | 32×32 | 0.232 | 0.0054 | **43×** |
-| 256×256 | 64×64 | 0.254 | 0.0065 | **39×** |
-| 512×512 | 16×16 | 0.721 | 0.0072 | **101×** |
-| 512×512 | 32×32 | 0.726 | 0.0072 | **101×** |
-| 512×512 | 64×64 | 0.760 | 0.0080 | **95×** |
-| 1024×1024 | 16×16 | 2.792 | 0.0156 | **178×** |
-| 1024×1024 | 32×32 | 2.887 | 0.0156 | **185×** |
-| 1024×1024 | 64×64 | 2.932 | 0.0151 | **194×** |
+| 256x256 | 16x16 | 0.241 | 0.0055 | 44x |
+| 256x256 | 32x32 | 0.249 | 0.0056 | 45x |
+| 256x256 | 64x64 | 0.255 | 0.0063 | 41x |
+| 512x512 | 16x16 | 0.722 | 0.0068 | 105x |
+| **512x512** | **32x32** | **0.726** | **0.0074** | **98x** |
+| 512x512 | 64x64 | 0.773 | 0.0082 | 94x |
+| 1024x1024 | 16x16 | 2.801 | 0.0148 | 189x |
+| 1024x1024 | 32x32 | 2.805 | 0.0148 | 190x |
+| **1024x1024** | **64x64** | **2.871** | **0.0147** | **195x** |
 
 ![Execution time](figures/execution_time.png)
 ![Speedup](figures/speedup.png)
 ![Scaling](figures/scaling.png)
 
-### What made it fast (512×512, 32×32, cumulative)
+### What I changed
 
-| Step | Time | Total speedup |
+Profiling showed where the time went in Lab 1:
+
+1. **k-means took about 80% of the time.** It ran 10 times on every pixel. Now it runs once on a sample of 8,192 pixels, and each pixel gets its colour from a lookup table.
+2. **`np.unique` took about 16%** and its result was never used. I removed it.
+3. **All 560 tiles were loaded from disk on every run.** `TileManager` now loads them once and keeps them in memory.
+4. The nested loop that pasted the tiles is replaced by array indexing, and tile matching uses a k-d tree (`scipy.spatial.cKDTree`).
+
+Step by step at 512x512 / 32x32:
+
+| Change | Time | vs Lab 1 |
 |---|---|---|
-| Lab 1 baseline | 776.1 ms | 1.0× |
-| + cache tiles in memory | 752.4 ms | 1.0× |
-| + remove dead np.unique palette | 635.0 ms | 1.2× |
-| + k-d tree + vectorized paste | 635.5 ms | 1.2× |
-| + fast k-means (sample + LUT) = final | 7.5 ms | 103.2× |
+| Lab 1 | 771 ms | 1.0x |
+| + tiles cached in memory | 749 ms | 1.0x |
+| + removed unused `np.unique` | 635 ms | 1.2x |
+| + k-d tree, no paste loop | 610 ms | 1.3x |
+| + faster k-means (final) | 7.4 ms | 104x |
 
-1. **k-means quantization** was 80% of the runtime: 10 restarts over all 262k pixels. Lab 8 fits the 32 centres on an 8k-pixel strided sample with 1 restart. It then maps every pixel through a 32,768-entry lookup table (top 5 bits per channel), so there is no N×K distance matrix.
-2. **Dead code:** `np.unique(axis=0)` built a palette image that was never used. It took 16% of the runtime and is now removed.
-3. **Tile I/O:** 560 tiles were re-read and resized on every call. `TileManager` now loads them once and caches the resized stacks, LAB features and the k-d tree per cell size.
-4. **Matching and assembly:** a `scipy.spatial.cKDTree` replaces the cells × tiles distance tensor, and fancy indexing plus a reshape replaces the nested paste loop. Cell means come from `cv.resize(INTER_AREA)`, which gives exact block averages and is about 6× faster than `reshape().mean()`.
+### Is the output still correct?
 
-### Correctness
+Lab 1 doesn't give the same result every time, because k-means starts from random centres. At 512x512 / 32x32:
 
-The Lab 1 baseline itself is non-deterministic (random k-means++ seeding). At 512×512 / 32×32:
-
-| Comparison | Same tile (% of cells) | MSE between mosaics |
+| Comparison | Same tile | MSE |
 |---|---|---|
 | Lab 1 vs Lab 1 (different seeds) | 91.7% | 46.2 |
 | **Lab 8 vs Lab 1** | **87.0%** | **69.4** |
 | Lab 8 vs Lab 1, both without k-means | 99.9% | 0.5 |
 
-With quantization disabled on both sides, Lab 8 reproduces Lab 1 exactly: cell means and LAB values are bit-identical. The few differing cells are exact distance ties between two tiles, which Lab 1 breaks by `os.listdir` order.
+Without k-means, the cell colours are exactly the same as Lab 1. The 0.1% that differs are ties, where two tiles are exactly equally close. Details are in `profiling_analysis.ipynb`.
 
 ## Project structure
 
 ```text
 mosaic_generator/
-├── __init__.py          # exports MosaicBuilder, TileManager
-├── image_processor.py   # loading, RGB conversion, crop/resize, fast k-means, grid division
-├── tile_manager.py      # TileManager: load once, cache tiles / LAB features / k-d tree
-├── mosaic_builder.py    # MosaicBuilder: pipeline, validation, timings, similarity
-├── metrics.py           # MSE, PSNR, SSIM (scikit-image), tile/cell agreement
-├── config.py            # all constants (sizes, k-means, LUT bits, matcher)
-└── utils.py             # grid-size normalisation, timers
-app.py                   # Streamlit web interface
-baseline/                # unmodified Lab 1 code + runner.py wrapper
-benchmarks/              # notebook generator, staged optimizations, cProfile script, doc builder
-profiling_analysis.ipynb # Part 1 and Part 2 analysis (executed)
-figures/                 # charts used in README and report
-report/                  # performance report (HTML source + PDF)
-sample_images/           # example inputs and the 256/512/1024 test suite
-tests/test_mosaic.py     # 24 pytest unit tests
-tiles/                   # 560 16×16 tiles
+    __init__.py          exports MosaicBuilder and TileManager
+    image_processor.py   loading, crop/resize, k-means, grid functions
+    tile_manager.py      TileManager: loads tiles once, caches resized tiles and colours
+    matchers.py          KDTreeMatcher and BruteForceMatcher (find the closest tile)
+    mosaic_builder.py    MosaicBuilder: runs the steps, create_mosaic(), compute_similarity()
+    metrics.py           MSE, PSNR, SSIM
+    config.py            all settings
+    utils.py             grid size checks and timing
+app.py                   Streamlit app
+baseline/                Lab 1 code (unchanged) + runner.py
+benchmarks/              stages.py (optimizations one at a time), profile_run.py (cProfile)
+profiling_analysis.ipynb profiling and benchmarks (Parts 1 and 2)
+report/                  performance report (PDF)
+figures/                 charts
+sample_images/           example images and the 256/512/1024 test images
+tests/test_mosaic.py     unit tests
+tiles/                   560 tile images (16x16)
 ```
 
-## Deploying (Streamlit Community Cloud)
+How the code is organised:
+- **One job per module.** Image functions, tiles, matching, metrics and the main pipeline are all separate, and `app.py` only has UI code.
+- **Easy to extend.** A new matcher is a small class with `fit()` and `match()`. `MosaicBuilder` works with any of them without changes, and there's a test that checks this with a custom matcher.
+- **No repeated code.** Grid checking is only in `utils.cell_shape`, and RGB to LAB conversion is only in `colors_to_lab`.
+- **Simple to use.** You only need `TileManager`, `MosaicBuilder` and `create_mosaic()`.
 
-1. Push this repo to GitHub (public).
-2. On share.streamlit.io choose **New app**, then select the repo, branch `main` and main file `app.py`.
-3. Python version 3.12 or newer. `requirements.txt` is picked up automatically.
-4. Paste the resulting URL at the top of this README and in the report.
+## Sample images
 
-Sample images: `test-image.jpg` and `test-image1.jpg` are from Lab 1. `astronaut.jpg`, `coffee.jpg` and `chelsea.jpg` are the public-domain/CC0 sample images bundled with scikit-image.
+`test-image.jpg` and `test-image1.jpg` are from Lab 1. `astronaut.jpg`, `coffee.jpg` and `chelsea.jpg` are the free sample images that come with scikit-image.

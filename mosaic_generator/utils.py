@@ -1,82 +1,73 @@
-"""Small helper utilities shared across modules."""
-from __future__ import annotations
-
+"""Helper functions used by several modules."""
 import time
-from contextlib import contextmanager
-from typing import Iterator, Tuple, Union
 
 import numpy as np
 
-GridLike = Union[int, Tuple[int, int]]
 
-
-def normalize_grid_size(grid_size: GridLike) -> Tuple[int, int]:
-    """Convert a grid specification to a ``(rows, cols)`` tuple.
+def normalize_grid_size(grid_size):
+    """Turn 32 or (32, 32) into a (rows, cols) tuple.
 
     Args:
-        grid_size (int | tuple[int, int]): ``32`` or ``(32, 32)``.
+        grid_size (int or tuple): Grid size.
 
     Returns:
-        tuple[int, int]: ``(rows, cols)``.
+        tuple: (rows, cols)
 
     Raises:
-        TypeError: If ``grid_size`` is not an int or a pair of ints.
-
-    Example:
-        >>> normalize_grid_size(16)
-        (16, 16)
+        TypeError: If grid_size is not an int or a pair of ints.
     """
-    if isinstance(grid_size, (int, np.integer)) and not isinstance(grid_size, bool):
+    if isinstance(grid_size, bool):
+        raise TypeError("grid_size must be an int or (rows, cols)")
+    if isinstance(grid_size, (int, np.integer)):
         return int(grid_size), int(grid_size)
-    if (
-        isinstance(grid_size, (tuple, list))
-        and len(grid_size) == 2
-        and all(isinstance(v, (int, np.integer)) and not isinstance(v, bool) for v in grid_size)
-    ):
-        return int(grid_size[0]), int(grid_size[1])
-    raise TypeError(f"grid_size must be an int or a (rows, cols) pair of ints, got {grid_size!r}")
+    if isinstance(grid_size, (tuple, list)) and len(grid_size) == 2:
+        rows, cols = grid_size
+        if isinstance(rows, (int, np.integer)) and isinstance(cols, (int, np.integer)):
+            return int(rows), int(cols)
+    raise TypeError(f"grid_size must be an int or (rows, cols), got {grid_size!r}")
 
 
-@contextmanager
-def timer() -> Iterator[dict]:
-    """Context manager that measures wall-clock time with ``time.perf_counter``.
+def cell_shape(image_shape, grid_size):
+    """Return the (height, width) of one grid cell.
 
-    Yields:
-        dict: Populated with key ``"seconds"`` when the block exits.
-
-    Example:
-        >>> with timer() as t:
-        ...     _ = sum(range(1000))
-        >>> t["seconds"] >= 0
-        True
-    """
-    result = {"seconds": 0.0}
-    start = time.perf_counter()
-    try:
-        yield result
-    finally:
-        result["seconds"] = time.perf_counter() - start
-
-
-def time_function(fn, *args, repeats: int = 3, warmup: int = 1, **kwargs) -> dict:
-    """Time ``fn(*args, **kwargs)`` several times.
+    Raises an error if the image can't be split evenly into the grid.
 
     Args:
-        fn (callable): Function to benchmark.
-        *args: Positional arguments for ``fn``.
-        repeats (int): Number of timed runs.
-        warmup (int): Untimed runs executed first (fills caches, JIT, etc.).
-        **kwargs: Keyword arguments for ``fn``.
+        image_shape (tuple): Image shape (H, W, ...).
+        grid_size (tuple): (rows, cols)
 
     Returns:
-        dict: ``{"mean", "std", "min", "runs"}`` in seconds.
+        tuple: (cell_height, cell_width)
+
+    Raises:
+        ValueError: If the grid doesn't divide the image evenly.
+    """
+    rows, cols = grid_size
+    h, w = image_shape[0], image_shape[1]
+    if rows < 1 or cols < 1:
+        raise ValueError(f"grid must be at least 1x1, got {rows}x{cols}")
+    if h % rows != 0 or w % cols != 0:
+        raise ValueError(f"a {h}x{w} image can't be split evenly into a {rows}x{cols} grid")
+    return h // rows, w // cols
+
+
+def time_function(fn, *args, repeats=3, warmup=1):
+    """Run fn(*args) several times and return timing stats in seconds.
+
+    Args:
+        fn (callable): Function to time.
+        *args: Arguments passed to fn.
+        repeats (int): Number of timed runs.
+        warmup (int): Untimed runs done first.
+
+    Returns:
+        dict: mean, std, min and the list of runs.
     """
     for _ in range(warmup):
-        fn(*args, **kwargs)
+        fn(*args)
     runs = []
     for _ in range(repeats):
         start = time.perf_counter()
-        fn(*args, **kwargs)
+        fn(*args)
         runs.append(time.perf_counter() - start)
-    arr = np.asarray(runs)
-    return {"mean": float(arr.mean()), "std": float(arr.std()), "min": float(arr.min()), "runs": runs}
+    return {"mean": np.mean(runs), "std": np.std(runs), "min": np.min(runs), "runs": runs}
