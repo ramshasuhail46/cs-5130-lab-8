@@ -3,7 +3,7 @@
 This is a profiled, vectorized and modular version of my [Lab 1 mosaic generator](https://github.com/ramshasuhail46/lab-1-cs5130).
 It is **101× faster** than Lab 1 at 512×512 with a 32×32 grid (0.726 s → 7.2 ms).
 
-**Live demo:** https://YOUR-APP.streamlit.app
+**Live demo:** https://cs-5130-lab-8-si7vaxzeuyhswunxefe5xn.streamlit.app
 
 **Baseline:** my own Lab 1 code, kept unmodified in [`baseline/`](baseline/). `baseline/runner.py` only patches its module-level size constants so it can run at every benchmark size.
 

@@ -9,7 +9,7 @@ REQ = [(256, 16), (512, 32), (1024, 64)]
 C = {(c["size"], c["grid"]): c for c in R["correctness"]}
 SH = R["baseline_profile_shares"]
 ST = R["stages"]
-APP_URL = "https://YOUR-APP.streamlit.app"          # <-- replace after deploying
+APP_URL = "https://cs-5130-lab-8-si7vaxzeuyhswunxefe5xn.streamlit.app"        
 REPO_URL = "https://github.com/ramshasuhail46/cs-5130-lab-8"
 s512 = T[(512, 32)]["speedup"]
 
